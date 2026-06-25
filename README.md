@@ -1,15 +1,15 @@
 # BrandedEval — AI-friendly schema design eval
 
-Verification harness for [`KKMCP/docs/ai-friendly-schema-eval.md`](../KKMCP/docs/ai-friendly-schema-eval.md):
 does the way a C# MCP tool schema is *expressed* (naming / doc comments / enum /
 branded types / examples) change how reliably an AI agent fills in ID arguments?
 
-This repo currently implements **steps 1 + 2** of that plan:
+This repo currently implements **steps 1–3** of that plan:
 
 1. **Variant schema generator** — emits the `add_item` / `attach` tool schemas in 7 variants.
 2. **Mock MCP backend** — in-process; records the model's arguments and returns canned results.
+3. **Task set** — 13 tasks (Level 1×3 / 2×5 / 3×5) each with a canonical expected call sequence.
 
-Steps 3–6 (task set, manual tool-use loop + Batch, pilot, analysis) are not built yet — see *Next steps*.
+Steps 4–6 (manual tool-use loop + Batch, pilot, analysis) are not built yet — see *Next steps*.
 
 ## Requirements
 
@@ -26,6 +26,9 @@ dotnet run -- emit                       # write per-variant tools/list JSON to 
 dotnet run -- mock-demo                  # exercise the mock backend, print recorded calls
 dotnet run -- count-tokens               # per-variant tool-definition token cost (needs ANTHROPIC_API_KEY)
 dotnet run -- count-tokens --model haiku # …for a different model (opus | sonnet | haiku)
+dotnet run -- tasks                      # list tasks + canonical (objectId-resolved) call sequences
+dotnet run -- tasks --prompts            # the full user prompt sent for each task
+dotnet run -- tasks --json --out out/tasks.json  # task-definition JSON (deliverable)
 ```
 
 `emit` and `mock-demo` are fully offline. `count-tokens` calls the Anthropic
@@ -84,13 +87,29 @@ V0 baseline; V6 enables all of them.
 src/Variants/Levers.cs            Lever enum, Slot/ToolSpec model, tool catalog, V0–V6 definitions
 src/Variants/SchemaGenerator.cs   Lever set → JSON Schema tool definitions
 src/Mock/MockMcpBackend.cs        In-process tools/call recorder + canned responses
-src/Program.cs                    CLI: emit | mock-demo | count-tokens
-out/schemas/                      Generated tools/list JSON, one file per variant (gitignored-ish)
+src/Tasks/TaskModel.cs            Arg/ExpectedCall/TaskDef model, prompt builder, canonical resolver, JSON export
+src/Tasks/TaskCatalog.cs          The 13 tasks (Level 1–3)
+src/Program.cs                    CLI: emit | mock-demo | count-tokens | tasks
+out/schemas/                      Generated tools/list JSON, one file per variant
+out/tasks.json                    Exported task definitions
 ```
+
+### Task set design (step 3)
+
+- **Expected sequences are symbolic.** `objectId` is assigned at runtime, so an expected
+  argument is either a `LiteralArg` (a catalog `group`/`category`/`itemId` value, with its
+  `ArgKind`) or a `RefArg` (the `objectId` returned by an earlier call). `tasks` resolves
+  these against the mock to print the concrete canonical sequence; the judge (step 4) uses
+  the same structure to classify each filled slot as correct / mis-assigned (and against
+  which other ID kind) / other.
+- **Prompts are neutral.** Each prompt carries only the catalog table + the instruction —
+  no hint that `parentId` wants an `objectId`. Disambiguating that is the schema levers' job.
+- **Two chaining shapes** exercise both objectId-consuming slots: `attach(childId, parentId)`
+  and `add_item(..., parentId)`. Level 3 keeps several objectIds live at once so the
+  "which objectId goes where" confusion is maximized.
 
 ## Next steps (from the plan)
 
-3. Task set (Level 1–3) with expected canonical call sequences.
 4. C# eval harness: manual tool-use loop (record raw `tool_use` per slot) + Batch API
    submission keyed by `custom_id = {variant}_{model}_{task}_{trial}` + the judge
    (per-slot ID-kind mis-assignment rate).

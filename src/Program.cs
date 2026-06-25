@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Anthropic;
 using Anthropic.Models.Messages;
 using BrandedEval.Mock;
+using BrandedEval.Tasks;
 using BrandedEval.Variants;
 
 // Entry point. Three subcommands:
@@ -17,6 +18,7 @@ return command switch
     "emit" => Emit(args),
     "mock-demo" => MockDemo(),
     "count-tokens" => await CountTokens(args),
+    "tasks" => TasksCmd(args),
     _ => Help(),
 };
 
@@ -31,9 +33,69 @@ static int Help()
           dotnet run -- mock-demo               Run the mock MCP backend in-process and print recorded calls
           dotnet run -- count-tokens [--model opus|sonnet|haiku]
                                                 Per-variant tool-definition token cost (needs ANTHROPIC_API_KEY)
+          dotnet run -- tasks [--prompts] [--json [--out <file>]]
+                                                List tasks + canonical call sequences (offline)
 
         Variants: V0 baseline, V1 +naming, V2 +doc, V3 +enum, V4 +branded, V5 +examples, V6 all.
         """);
+    return 0;
+}
+
+static int TasksCmd(string[] args)
+{
+    var tasks = TaskCatalog.All;
+
+    if (args.Contains("--json"))
+    {
+        var options = new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        };
+        string json = TaskOps.ToJson(tasks).ToJsonString(options);
+        string? outFile = OptionValue(args, "--out");
+        if (outFile is null)
+        {
+            Console.WriteLine(json);
+        }
+        else
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outFile))!);
+            File.WriteAllText(outFile, json);
+            Console.WriteLine($"Wrote {tasks.Count} tasks to {Path.GetFullPath(outFile)}");
+        }
+        return 0;
+    }
+
+    if (args.Contains("--prompts"))
+    {
+        foreach (var task in tasks)
+        {
+            Console.WriteLine($"===== {task.Id} (L{task.Level}) =====");
+            Console.WriteLine(TaskOps.BuildPrompt(task));
+            Console.WriteLine();
+        }
+        return 0;
+    }
+
+    // Default: id + instruction + resolved canonical sequence (Refs -> concrete objectIds).
+    int byLevel = 0;
+    foreach (var task in tasks)
+    {
+        if (task.Level != byLevel)
+        {
+            byLevel = task.Level;
+            Console.WriteLine($"---------- Level {byLevel} ----------");
+        }
+        Console.WriteLine($"{task.Id}: {task.Instruction}");
+        foreach (var call in TaskOps.ResolveCanonical(task))
+        {
+            string ret = call.Result["objectId"] is { } oid ? $" -> objectId {oid.GetValue<int>()}" : "";
+            Console.WriteLine($"    {call.Tool}({call.Arguments.ToJsonString()}){ret}");
+        }
+    }
+    Console.WriteLine();
+    Console.WriteLine($"{tasks.Count} tasks. --prompts for full prompts, --json [--out <file>] for the task-definition JSON.");
     return 0;
 }
 
